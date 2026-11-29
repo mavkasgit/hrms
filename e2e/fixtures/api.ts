@@ -42,6 +42,7 @@ export const API_BASE = process.env.E2E_API_URL
 type CreatedResources = {
   notifications: number[]
   tags: number[]
+  drafts: string[]
   orders: number[]
   vacations: number[]
   employees: number[]
@@ -535,6 +536,11 @@ async function apiCommitOrderDraft(
   return resp.json().catch(() => ({}))
 }
 
+async function apiDeleteOrderDraft(request: APIRequestContext, draftId: string): Promise<void> {
+  const resp = await request.delete(`${API_BASE}/api/orders/drafts/${draftId}`)
+  expect([200, 204]).toContain(resp.status())
+}
+
 // =============================================================================
 // FIXTURE TYPES
 // =============================================================================
@@ -635,6 +641,8 @@ export type ApiOperations = {
     payload: Record<string, unknown>
   ) => Promise<{ draft_id: string; edit_url?: string }>
   commitOrderDraft: (draftId: string) => Promise<unknown>
+  trackDraft: (draftId: string) => void
+  deleteOrderDraft: (draftId: string) => Promise<void>
   // Cleanup
   cleanup: () => Promise<void>
   cleanupEmployee: (id: number) => Promise<void>
@@ -686,6 +694,7 @@ export const test = base.extend<ApiFixtures>({
     const resources: CreatedResources = {
       notifications: [],
       tags: [],
+      drafts: [],
       orders: [],
       vacations: [],
       employees: [],
@@ -843,12 +852,30 @@ export const test = base.extend<ApiFixtures>({
 
       createGroupDraft: async (payload) => apiCreateGroupDraft(apiRequest, payload),
       commitGroupDraft: async (draftId) => apiCommitGroupDraft(apiRequest, draftId),
-      createOrderDraft: async (payload) => apiCreateOrderDraft(apiRequest, payload),
-      commitOrderDraft: async (draftId) => apiCommitOrderDraft(apiRequest, draftId),
+      createOrderDraft: async (payload) => {
+        const draft = await apiCreateOrderDraft(apiRequest, payload)
+        if (!resources.drafts.includes(draft.draft_id)) {
+          resources.drafts.push(draft.draft_id)
+        }
+        return draft
+      },
+      commitOrderDraft: async (draftId) => {
+        const result = await apiCommitOrderDraft(apiRequest, draftId)
+        // Commit удаляет черновик на сервере — снимаем его с teardown.
+        resources.drafts = resources.drafts.filter((x) => x !== draftId)
+        return result
+      },
+      trackDraft: (draftId: string) => {
+        if (!resources.drafts.includes(draftId)) resources.drafts.push(draftId)
+      },
+      deleteOrderDraft: async (draftId: string) => {
+        await apiDeleteOrderDraft(apiRequest, draftId)
+        resources.drafts = resources.drafts.filter((x) => x !== draftId)
+      },
 
       // Explicit cleanup (also runs automatically after each test)
       cleanup: async () => {
-        // notifications → tags → orders → vacations → employees → positions → departments
+        // notifications → tags → drafts → orders → vacations → employees → positions → departments
         for (const notifId of [...resources.notifications].reverse()) {
           await apiDeleteNotification(apiRequest, notifId).catch(() => {})
         }
@@ -857,6 +884,10 @@ export const test = base.extend<ApiFixtures>({
           await apiDeleteTag(apiRequest, tagId).catch(() => {})
         }
         resources.tags = []
+        for (const draftId of [...resources.drafts].reverse()) {
+          await apiDeleteOrderDraft(apiRequest, draftId).catch(() => {})
+        }
+        resources.drafts = []
         for (const orderId of [...resources.orders].reverse()) {
           await apiDeleteOrder(apiRequest, orderId).catch(() => {})
         }
@@ -891,6 +922,9 @@ export const test = base.extend<ApiFixtures>({
     }
     for (const tagId of [...resources.tags].reverse()) {
       await apiDeleteTag(apiRequest, tagId).catch(() => {})
+    }
+    for (const draftId of [...resources.drafts].reverse()) {
+      await apiDeleteOrderDraft(apiRequest, draftId).catch(() => {})
     }
     for (const orderId of [...resources.orders].reverse()) {
       await apiDeleteOrder(apiRequest, orderId).catch(() => {})

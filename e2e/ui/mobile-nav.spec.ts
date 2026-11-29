@@ -57,11 +57,24 @@ test.describe('Mobile navigation @ui', () => {
     await nav.closeWithBackdrop()
   })
 
-  test('@ui mobile nav: "Черновики" из afterNav закрывает drawer', async ({ page }) => {
+  test('@ui mobile nav: "Черновики" из afterNav закрывает drawer', async ({ page, apiOps }) => {
+    // Пункт afterNav рендерится только при наличии черновиков — сеем один,
+    // иначе в чистой БД ссылки «Черновики» в drawer просто нет.
+    const u = apiOps.uid()
+    const emp = await apiOps.createEmployee({ name: `e2e-nav-drafts-${u}` })
+    const typeId = await apiOps.getOrderTypeId({ code: 'transfer', visibleOnly: true })
+    await apiOps.createOrderDraft({
+      employee_id: emp.id,
+      order_type_id: typeId,
+      order_date: '2026-01-01',
+      order_number: `E2EN${Date.now().toString().slice(-6)}`,
+    })
+
     const nav = new MobileNavPage(page)
     await nav.gotoHome()
     await nav.open()
 
+    await expect(nav.navLink('Черновики')).toBeVisible({ timeout: 10_000 })
     await nav.navLink('Черновики').click()
     await expect(page).toHaveURL(/\/drafts/)
     await expect(nav.drawer).toBeHidden()

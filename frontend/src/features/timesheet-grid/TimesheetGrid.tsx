@@ -845,6 +845,11 @@ export function TimesheetGrid({
           grow: 0,
           shrink: 0,
           minWidth: 42,
+          // Inline-редактор (Radix Select) рендерит список смен в портале вне
+          // сетки. Без keepFocus document-mousedown по опции закрывал бы ячейку
+          // раньше, чем Radix применит выбор: сетка сбрасывала activeCell, и
+          // значение не записывалось (#137).
+          keepFocus: true,
           columnData,
           headerClassName: isHoliday
             ? "!bg-red-100 !text-red-900 dark:!bg-red-900/40 dark:!text-red-100 !border-red-300"
