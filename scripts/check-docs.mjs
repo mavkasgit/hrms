@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Держит карту защит честной. Между маркерами в docs/quality/gates.md набор
-// шагов обязан совпадать с STEPS из scripts/gate.mjs (имя, ярус, CI), а у
+// шагов обязан совпадать с STEPS из scripts/gate.mjs (имя, ярус), а у
 // каждого шага должно быть доказательство: запись в docs/quality/proven-checks.json
 // либо явный exempt с причиной и датой пересмотра.
 //
@@ -37,15 +37,14 @@ function parseDoc(text, errors) {
   const block = text.slice(start + START.length, end);
   const rows = new Map();
   for (const line of block.split(/\r?\n/)) {
-    // | `name` | tier | what | ci | blocks | proof |
-    const match = /^\|\s*`([^`]+)`\s*\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|/.exec(line);
+    // | `name` | tier | what | blocks | proof |
+    const match = /^\|\s*`([^`]+)`\s*\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|/.exec(line);
     if (!match) continue;
-    const [, name, tier, what, ci, blocks, proof] = match;
+    const [, name, tier, what, blocks, proof] = match;
     if (rows.has(name)) errors.push(`docs/quality/gates.md: шаг \`${name}\` описан дважды`);
     rows.set(name, {
       tier: tier.trim(),
       what: what.trim(),
-      ci: ci.trim(),
       blocks: blocks.trim(),
       proof: proof.trim().replace(/`/g, ""),
     });
@@ -126,9 +125,6 @@ function main() {
   const { proven, exempt } = readProofs(errors);
 
   for (const [name, step] of code) {
-    if (typeof step.ci !== "string" || step.ci.trim() === "") {
-      errors.push(`шаг \`${name}\`: поле ci обязательно (workflow или \`npm run gate\`)`);
-    }
     const row = documented.get(name);
     if (!row) {
       errors.push(`шаг \`${name}\` (${step.tier}) есть в STEPS, но не в карте защит`);
@@ -136,9 +132,6 @@ function main() {
     }
     if (row.tier !== step.tier) {
       errors.push(`шаг \`${name}\`: ярус в карте «${row.tier}», в коде «${step.tier}»`);
-    }
-    if (row.ci !== step.ci) {
-      errors.push(`шаг \`${name}\`: CI в карте «${row.ci}», из STEPS «${step.ci}»`);
     }
 
     const hasProof = proven.has(name);

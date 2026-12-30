@@ -51,10 +51,6 @@ run = [
   "npm run test:pytest",
 ]
 
-[tasks.test-backend-ci]
-description = "pytest для CI: service Postgres, без PowerShell-лаунчера"
-run = "cd backend && python -m pytest -n auto --dist=loadfile -q"
-
 [tasks.check]
 description = "Полный гейт: npm run gate (fast + vitest + pytest, изолированная БД)"
 # Шаги живут в scripts/gate.mjs (STEPS), а не здесь. Быстрый ярус —

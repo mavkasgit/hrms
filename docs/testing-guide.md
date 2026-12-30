@@ -75,7 +75,7 @@ docker exec hrms-postgres psql -U hrms_user -d hrms_dev -c "SELECT id, name FROM
 По умолчанию Playwright: **`workers: 1`**, `fullyParallel: false` (serial — контроль / debug).  
 Multi-worker — **opt-in** через `PW_WORKERS` + **`E2E_BROWSER_MODE=managed`** (Playwright сам поднимает Chromium на worker).  
 `E2E_BROWSER_MODE=cdp` + `PW_WORKERS>1` → **fail-fast** (shared CDP не обслуживает несколько workers).  
-**CI e2e-smoke остаётся на workers: 1** (не задавать `PW_WORKERS` в workflow).
+**Канонический smoke — workers: 1** (не задавать `PW_WORKERS` вместе с ним).
 
 ```bash
 # serial (default) — контроль / debug
@@ -136,7 +136,7 @@ API: seed employee
 | 1 | Backups restore | open — destructive; backend tests |
 | 2 | Dashboard deep | open — shallow optional |
 | 3 | Multi-worker full **ui** suite | ✅ `npm run test:e2e:ui:parallel` |
-| 4 | CI full **ui** + OnlyOffice job | ✅ `.github/workflows/e2e-ui-nightly.yml` |
+| 4 | Полный **ui** + OnlyOffice прогон | ✅ локально: `npm run test:e2e:ui` на стенде с Document Server |
 
 ## Backend (pytest)
 
@@ -209,51 +209,27 @@ python -m pytest tests/test_db_isolation.py -q
 $env:HRMS_TEST_ISOLATION='truncate'; python -m pytest tests/test_db_isolation.py -q
 ```
 
-### CI (GitHub Actions)
+### Ручные тяжёлые прогоны
+
+CI-воркфлоу удалены (ADR-021/022 в harness): тяжёлые проверки запускаются локально по команде.
 
 #### Backend pytest
 
-Workflow [`.github/workflows/test-backend.yml`](../.github/workflows/test-backend.yml):
-
-- service `postgres:15` на `:5432`;
-- создание isolated run-DB через `python scripts/test-db.py create hrms_test_0c0ffeec0dec`
-  (свежий контейнер на job → фиксированный run-id безопасен);
-- `TEST_DATABASE_URL=postgresql+asyncpg://hrms_user:hrms_pass@localhost:5432/hrms_test_0c0ffeec0dec`;
-- `python -m pytest -n auto --dist=loadfile -q` в `backend/`;
-- cleanup run-DB в шаге `if: always()`.
+`npm run test:pytest` — launcher `scripts/test-run.ps1` создаёт изолированную per-run БД и дропает её в `finally`; полный serial-прогон — `npm run test:pytest:full`. Изолированную БД вручную можно создать через `python scripts/test-db.py create <name>` и удалить `python scripts/test-db.py drop <name>`.
 
 #### E2E smoke (Playwright)
 
-Workflow [`.github/workflows/e2e-smoke.yml`](../.github/workflows/e2e-smoke.yml):
-
 | | |
 |--|--|
-| **Triggers** | `workflow_dispatch`, `pull_request`, `push` → `main` / `master` / `feat/e2e-rewrite` |
-| **Command** | `npx playwright test --project=setup --project=smoke` (`workers: 1`) |
-| **Stack** | GHA `postgres:15` → alembic migrate → seed `admin` → uvicorn `:8000` → Playwright `webServer` (Vite `:5171`) |
-| **Credentials** | `E2E_ADMIN_USERNAME=admin` / `E2E_ADMIN_PASSWORD=dev` — login через break-glass (`BREAK_GLASS_ENABLED=true`, `BREAK_GLASS_PASSWORD=dev`) |
-| **PR policy** | **best-effort** (`continue-on-error: true` on `pull_request`) — flaky full stack must not block merge until green is proven on GHA |
-| **Manual** | Actions → **e2e-smoke** → **Run workflow** (hard-fail for debugging) |
-| **Artifacts** | on failure: `playwright-report/` + `test-results/` (7 days) |
+| **Команда** | `npm run test:e2e:smoke` (`setup` + `smoke`, workers: 1) |
+| **Стенд** | `npm run docker:test:up` или `npm run dev` (frontend `:5171`, backend `:8011`) |
+| **Вход** | break-glass (`E2E_ADMIN_USERNAME=admin` / `E2E_ADMIN_PASSWORD=dev`, `BREAK_GLASS_ENABLED=true`) |
 
-**CI knobs** (`playwright.config.ts`): `forbidOnly`, `retries: 2` (CI), `workers: 1`, `reuseExistingServer: !CI`, HTML reporter in CI.
+#### E2E UI + OnlyOffice
 
-#### E2E UI nightly + OnlyOffice
+Полный UI-набор с Document Server: поднимите стенд и контейнер OnlyOffice (`:8085`, см. раздел OnlyOffice выше), затем `npm run test:e2e:ui`. Полный гейт с браузерным smoke — `npm run gate:e2e`.
 
-Workflow [`.github/workflows/e2e-ui-nightly.yml`](../.github/workflows/e2e-ui-nightly.yml):
-
-| | |
-|--|--|
-| **Triggers** | `schedule` (daily 03:15 UTC), `workflow_dispatch` |
-| **Command** | `npx playwright test --project=setup --project=smoke --project=ui` (`workers: 1`) |
-| **Stack** | postgres service + OnlyOffice Document Server docker `:8085` + uvicorn + Vite |
-| **OO env** | `ONLYOFFICE_ENABLED=true`, JWT secret shared with container, `host.docker.internal` callbacks |
-| **Not a PR gate** | heavy; use for overnight / intentional full UI+OO coverage |
-| **Artifacts** | on failure: report + test-results (14 days) |
-
-**Not in CI yet:** multi-browser matrix, full `api`/`regression` on every PR, multi-worker on GHA.
-
-**GHA green status:** smoke is best-effort on PR; nightly UI+OO needs a successful `workflow_dispatch` run to confirm GHA OO networking.
+**Playwright knobs** (`playwright.config.ts`): переменная `CI` включает `forbidOnly`, `retries: 2` и `reuseExistingServer: false`; локально по умолчанию `retries: 0`.
 
 ## Auth для E2E
 

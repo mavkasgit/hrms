@@ -102,8 +102,7 @@ modules/       → Переносимые модули (см. ниже)
   обоих репозиториях с bump версии модуля. `predev`/`prebuild` — лёгкий
   `--if-enabled`; безусловный прогон — `.githooks/pre-push` (сначала
   `npm run gate:fast`, затем синк, если `../ktm2000` рядом; хук активируется
-  `npm run setup` или `npm run hooks:install`) и CI
-  `.github/workflows/sync.yml` (два checkout).
+  `npm run setup` или `npm run hooks:install`).
 - HRMS-обвязка user-settings живёт в `features/user-settings/`, обвязка
   notifications — в `features/notifications/` (адаптеры поверх проектного axios).
 - При обновлении модуля бампай `USER_SETTINGS_MODULE_VERSION`.
@@ -163,8 +162,8 @@ npm run test:e2e:regression  # Полная регрессия (smoke+ui+api+aut
 1. TEST-окружение поднято (`npm run docker:test:up`).
 2. Или DEV-окружение работает (`npm run dev`).
 
-**CI:** workflow [`.github/workflows/e2e-smoke.yml`](.github/workflows/e2e-smoke.yml) — setup+smoke на GHA  
-(postgres + uvicorn + Vite). PR path best-effort; manual via `workflow_dispatch`.  
+**Локально:** `npm run test:e2e:smoke` на поднятом TEST- или DEV-стенде (`setup` + `smoke`, workers: 1).  
+Полный UI + OnlyOffice — `npm run test:e2e:ui` с запущенным Document Server.  
 См. `docs/testing-guide.md` (секция «E2E smoke»).
 
 ### Тестирование backend (pytest)
@@ -258,7 +257,6 @@ FRONTEND и DB, стенд падает с 3221225786 (0xC000013A). Свой с�
 2. **Git**: Коммиты на русском. Формат: `тип: описание` (например, `feat: добавлен расчёт баланса отпуска`).
 3. **Тесты**: Любое изменение бизнес-логики должно сопровождаться e2e-тестом.
 4. **PR**: issue закрывается только английским `Closes #N` / `Fixes #N`; русское «Закрывает» GitHub не распознаёт.
-5. **CI**: проверки PR — `gh pr checks <n> --watch` или `gh run watch`, а не ручной опрос.
 
 ### Backend
 

@@ -3,7 +3,7 @@
 //
 // Правила (harness/rules/quality-gates.md §8):
 //   - version совпадает с фактическим пином в файле pinned_in;
-//   - runs_in — имя шага STEPS или слот pre-commit/pre-push/commit-msg/prove-checks/ci;
+//   - runs_in — имя шага STEPS или слот pre-commit/pre-push/commit-msg/prove-checks;
 //   - шаг с полем tool обязан иметь запись в реестре;
 //   - blocking, но ни шаг, ни хук его не запускает, — красный;
 //   - reviewed старше 180 дней — warn, отсутствие пина — fail.
@@ -18,7 +18,7 @@ import { STEPS } from "./gate.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REGISTRY = path.join(ROOT, "docs/quality/tools.json");
 const FRESH_DAYS = 180;
-const HOOK_SLOTS = new Set(["pre-commit", "pre-push", "commit-msg", "prove-checks", "ci"]);
+const HOOK_SLOTS = new Set(["pre-commit", "pre-push", "commit-msg", "prove-checks"]);
 const KNOWN_STEPS = new Set(STEPS.map((step) => step.name));
 
 function isValidDate(value) {

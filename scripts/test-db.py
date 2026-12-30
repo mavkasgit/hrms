@@ -32,7 +32,7 @@ import asyncpg
 
 # --- Config (env-overridable; matches infra/compose/docker-compose.pytest.yml) ---
 # TEST_DB_USER / TEST_DB_PASSWORD — единый контракт с launcher (scripts/test-run.ps1);
-# TEST_DB_ADMIN_USER / TEST_DB_ADMIN_PASSWORD — обратная совместимость (CI).
+# TEST_DB_ADMIN_USER / TEST_DB_ADMIN_PASSWORD — обратная совместимость с прежним CI-окружением.
 POSTGRES_HOST = os.getenv("TEST_DB_HOST", "localhost")
 POSTGRES_PORT = int(os.getenv("TEST_DB_PORT", "5436"))
 POSTGRES_USER = os.getenv("TEST_DB_USER") or os.getenv("TEST_DB_ADMIN_USER", "hrms_user")

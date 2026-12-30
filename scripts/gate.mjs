@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Один вход в качество. `npm run gate` — CI, `npm run gate:fast` — pre-push и
+// Один вход в качество. `npm run gate` — полный гейт, `npm run gate:fast` — pre-push и
 // `mise run gate:fast`, `npm run gate:e2e` — отдельный стенд.
 //
 // Ярусы накопительные:
@@ -10,8 +10,7 @@
 // Шаг — это данные, а не проза. Контракт полей (harness/rules/quality-gates.md):
 //   name — ключ для docs/quality/gates.md и proven-checks.json;
 //   tier — fast|gate|e2e;
-//   command — точная команда, одна и та же локально и в CI;
-//   ci — где шаг живёт в CI: workflow или `npm run gate`, если отдельного нет;
+//   command — точная команда, одна и та же при любом запуске;
 //   what — что ломается без шага, одной фразой.
 //
 // Гейт ничего не правит: никаких --fix/--write/stage_fixed здесь нет и не будет.
@@ -29,8 +28,7 @@ const FAST_BUDGET_MS = 60_000;
  * @typedef {object} Step
  * @property {string} name        stable id; обязан совпадать со строкой карты защит
  * @property {"fast"|"gate"|"e2e"} tier
- * @property {string} command     команда целиком; локально и в CI одна и та же
- * @property {string} ci          workflow или `npm run gate`, если шаг только в гейте
+ * @property {string} command     команда целиком; одна и та же при любом запуске
  * @property {string} what        что ломается, если шаг убрать
  * @property {string} [tool]      исполняемый файл в начале command, наличие проверяем
  * @property {string} [cwd]       относительно корня репозитория
@@ -47,7 +45,6 @@ export const STEPS = [
     name: "docs-sync",
     tier: "fast",
     command: "node scripts/check-docs.mjs",
-    ci: "test-backend.yml",
     what: "шаг в STEPS без строки в docs/quality/gates.md или строка без шага",
   },
   {
@@ -55,7 +52,6 @@ export const STEPS = [
     tier: "fast",
     command: "rumdl check .",
     tool: "rumdl",
-    ci: "npm run gate",
     what: "структурные дефекты Markdown (fences, списки, заголовки) и битые относительные ссылки",
     timeout: 120_000,
   },
@@ -63,7 +59,6 @@ export const STEPS = [
     name: "registry-check",
     tier: "fast",
     command: "node scripts/check-registry.mjs",
-    ci: "npm run gate",
     what: "версия в tools.json ≠ пин, инструмент без места запуска, шаг с инструментом без записи в реестре",
   },
   {
@@ -71,21 +66,18 @@ export const STEPS = [
     tier: "fast",
     command: "python scripts/verify-profile-settings.py verify --strict",
     tool: "python",
-    ci: "test-backend.yml",
     what: "манифест версии ядра профиля разошёлся с кодом (strict)",
   },
   {
     name: "reactuse-diff",
     tier: "fast",
     command: "node scripts/reactuse-diff.mjs",
-    ci: "npm run gate",
     what: "новый ручной примитив (matchMedia, observers, clipboard) вместо @siberiacancode/reactuse",
   },
   {
     name: "modern-web",
     tier: "fast",
     command: "node scripts/modern-web.mjs",
-    ci: "npm run gate",
     what: "новый legacy-паттерн веб-платформы сверх docs/quality/modern-web-baseline.json",
     // 2 = сканер недоступен (сеть/пакет): это missing, а не регресс кода.
     missingExitCodes: [2],
@@ -97,7 +89,6 @@ export const STEPS = [
     name: "frontend-types",
     tier: "fast",
     command: "npm --prefix frontend run typecheck",
-    ci: "npm run gate",
     what: "ошибка типов TypeScript (tsc -b)",
     timeout: 300_000,
   },
@@ -107,7 +98,6 @@ export const STEPS = [
     // build:vite — только vite build: tsc уже прогнан шагом frontend-types,
     // повторный `tsc -b` в build дублировал бы работу и бюджет.
     command: "npm --prefix frontend run build:vite",
-    ci: "npm run gate",
     what: "production-сборка frontend (vite build) падает",
     timeout: 600_000,
   },
@@ -117,7 +107,6 @@ export const STEPS = [
     name: "frontend-unit",
     tier: "gate",
     command: "npm --prefix frontend run test",
-    ci: "npm run gate",
     what: "регрессия frontend (vitest)",
     timeout: 600_000,
   },
@@ -125,7 +114,6 @@ export const STEPS = [
     name: "backend-tests",
     tier: "gate",
     command: "npm run test:pytest",
-    ci: "test-backend.yml",
     what: "регрессия backend (pytest, своя изолированная БД)",
     timeout: 900_000,
   },
@@ -135,7 +123,6 @@ export const STEPS = [
     name: "e2e-smoke",
     tier: "e2e",
     command: "npm run test:e2e:smoke",
-    ci: "e2e-smoke.yml",
     what: "сломан пользовательский путь (Playwright smoke)",
     requires: ["http://127.0.0.1:8011/api/health", "http://localhost:5171/"],
     timeout: 900_000,
@@ -315,7 +302,7 @@ async function main() {
 
   if (opts.list) {
     for (const step of STEPS) {
-      console.log(`${step.tier.padEnd(4)} ${step.name.padEnd(24)} ${step.what} [${step.ci}]`);
+      console.log(`${step.tier.padEnd(4)} ${step.name.padEnd(24)} ${step.what}`);
     }
     return;
   }
@@ -339,7 +326,7 @@ async function main() {
   const results = [];
   for (const step of steps) {
     const outcome = await runStep(step);
-    results.push({ name: step.name, tier: step.tier, ci: step.ci, ...outcome });
+    results.push({ name: step.name, tier: step.tier, ...outcome });
     if (opts.json) continue;
     const label = `${String(results.length).padStart(2)}/${String(steps.length).padEnd(2)} ${step.name}`;
     if (outcome.status === "ok") {

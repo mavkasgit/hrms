@@ -29,7 +29,7 @@
 
 | Нужно | Слой | Почему |
 |-------|------|--------|
-| Быстрый gate «стенд жив / login / core pages» | **`@smoke`** | короткий happy-path, CI e2e-smoke |
+| Быстрый gate «стенд жив / login / core pages» | **`@smoke`** | короткий happy-path, `npm run test:e2e:smoke` |
 | Проверить **клики, формы, POM, UX-поток** (контроль процесса глазами пользователя) | **`@ui`** | именно клики и UI-состояния; не заменять API-only assert'ами |
 | Контракт API, коды ошибок, seed/cleanup без UI | **`@api`** | HTTP `request`, без кликов |
 | Login / bad password без storage | **auth** | чистая сессия |
@@ -104,14 +104,14 @@ Hardcoded JWT / `extraHTTPHeaders` Authorization — **удалены** (E4).
 
 ### Authentik / OIDC (optional)
 
-| Режим | CI / default | Описание |
+| Режим | По умолчанию | Описание |
 |-------|--------------|----------|
 | **Break-glass** | **active** | `setup` + `auth/login.spec.ts` — форма аварийного входа на `/login`; работает при OIDC off **и** on |
-| **OIDC e2e** | **opt-in** | `auth/oidc-login.spec.ts` (`@oidc`) — skip без флагов; **не** требует Authentik в GHA smoke |
+| **OIDC e2e** | **opt-in** | `auth/oidc-login.spec.ts` (`@oidc`) — skip без флагов; **не** требует Authentik в smoke-прогоне |
 
 **Правила:**
 
-1. CI smoke **не** поднимает Authentik и **не** ставит `E2E_OIDC=1`.
+1. Smoke **не** поднимает Authentik и **не** ставит `E2E_OIDC=1`.
 2. `setup/auth.setup.ts` — **только** форма break-glass. OIDC в setup **запрещён**.
 
 **Локальный OIDC:**
@@ -158,7 +158,7 @@ npm run test:e2e:auth         # auth only (no storage) — break-glass + oidc fi
 npm run test:e2e:oidc         # OIDC/Authentik opt-in (sets E2E_OIDC=1; still skips if backend disabled)
 npm run test:e2e:regression   # setup + smoke + ui + api + auth
 
-# Parallel opt-in (managed browser; file-level parallel; CI smoke stays workers:1)
+# Parallel opt-in (managed browser; file-level parallel; smoke stays workers:1)
 npm run test:e2e:smoke:parallel   # PW_WORKERS=2
 npm run test:e2e:ui:parallel      # full @ui suite with 2 workers
 # Optional test-level parallel (riskier for OO): PW_FULLY_PARALLEL=1
@@ -175,7 +175,7 @@ Base URL: `E2E_BASE_URL` (default `http://localhost:5171`).
 **Браузеры:** ревизия Chromium привязана к версии `@playwright/test`
 (1.59.1 → Chromium 1217). Root `postinstall` (`playwright install chromium`)
 докачивает нужную ревизию при `npm install` / `npm ci`; если она уже есть — no-op.
-В CI остаётся шаг `npx playwright install chromium --with-deps` (системные библиотеки).
+Системные библиотеки при необходимости: `npx playwright install chromium --with-deps`.
 Ревизии от других проектов в общем кэше не конфликтуют.
 
 **OnlyOffice для полного прогона:** задайте `ONLYOFFICE_JWT_SECRET` в `e2e/.env`
@@ -221,28 +221,20 @@ npx playwright test --project=setup --project=ui e2e/ui/draft-actions.spec.ts
 | **Serial (default)** | `PW_WORKERS` не задан → `workers: 1` | `false` | managed/headless/headed/cdp |
 | **Opt-in parallel** | `PW_WORKERS=2+` + `E2E_BROWSER_MODE=managed` | `false` (file-level) | **только** managed/headless/headed |
 | **Test-level parallel** | + `PW_FULLY_PARALLEL=1` | `true` | managed; riskier for OO |
-| **CI e2e-smoke** | без `PW_WORKERS` → **workers: 1** | `false` | managed (GHA) |
-| **CI e2e-ui-nightly** | workers: 1 + OnlyOffice DS | `false` | managed (GHA nightly) |
+| **Smoke (канон)** | без `PW_WORKERS` → **workers: 1** | `false` | managed/headless/headed |
+| **UI + OnlyOffice** | workers: 1 + Document Server | `false` | managed |
 
 - Multi-worker **opt-in**: data isolation через `apiOps.uid()` → `w{N}-…` (`workerPrefix(parallelIndex)`).
 - Shared admin `storageState` OK (read-heavy + unique `e2e-` names). Отдельные admin-аккаунты **не** нужны.
 - **CDP + multi-worker = fail-fast** в `playwright.config.ts` (`E2E_BROWSER_MODE=cdp` и `PW_WORKERS>1` → throw).
-- **CI smoke/PR:** `workers: 1`. Multi-worker — локально (`npm run test:e2e:ui:parallel`).
-- **CI knobs:** `retries: 2`, HTML reporter, `reuseExistingServer: false` (см. `playwright.config.ts`).
+- **Smoke:** `workers: 1`. Multi-worker — локально (`npm run test:e2e:ui:parallel`).
+- **Playwright knobs:** `retries: 2`, HTML reporter и `reuseExistingServer: false` включаются переменной `CI` (см. `playwright.config.ts`); локально по умолчанию `retries: 0`.
 
-### CI e2e-smoke
+### Ручные e2e-прогоны
 
-Workflow: [`.github/workflows/e2e-smoke.yml`](../.github/workflows/e2e-smoke.yml)  
-Команда: `npx playwright test --project=setup --project=smoke` (**workers: 1**, без `PW_WORKERS`)  
-Стек: postgres service + migrate + seed admin + uvicorn + Vite (webServer).  
-PR path — **best-effort** (`continue-on-error`); для intentional run — `workflow_dispatch`.  
-
-### CI e2e-ui-nightly (OnlyOffice)
-
-Workflow: [`.github/workflows/e2e-ui-nightly.yml`](../.github/workflows/e2e-ui-nightly.yml)  
-Triggers: `schedule` (03:15 UTC) + `workflow_dispatch`.  
-Команда: `setup + smoke + ui` (**workers: 1**), Document Server docker `:8085`.  
-Подробности: `docs/testing-guide.md`.
+Smoke: `npm run test:e2e:smoke` на поднятом стенде (`npm run docker:test:up` или `npm run dev`), **workers: 1**, без `PW_WORKERS` (команда: `npx playwright test --project=setup --project=smoke`).
+UI + OnlyOffice: `npm run test:e2e:ui` с запущенным Document Server (`:8085`), workers: 1.
+Полный гейт с браузерами: `npm run gate:e2e`. Подробности — `docs/testing-guide.md`.
 
 ---
 

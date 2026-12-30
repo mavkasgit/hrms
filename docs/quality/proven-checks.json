@@ -124,7 +124,7 @@
   "exempt": [
     {
       "step": "backend-tests",
-      "reason": "нужен контейнер Postgres и весь pytest-набор: красный ход проверяется в CI test-backend.yml, а не одним локальным шагом",
+      "reason": "нужен контейнер Postgres и весь pytest-набор: красный ход проверяется отдельным прогоном `npm run test:pytest`, а не одним шагом доказательства",
       "reviewed": "2026-11-20",
       "expires": "2027-06-30"
     },

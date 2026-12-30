@@ -11,7 +11,7 @@
 // Использование:
 //   node scripts/modern-web.mjs                 # проверка (exit 1 при регрессе)
 //   node scripts/modern-web.mjs --update        # осознанно обновить базлайн
-//   node scripts/modern-web.mjs --json          # машинный вывод для CI
+//   node scripts/modern-web.mjs --json          # машинный вывод
 //   node scripts/modern-web.mjs --include-docs-and-tests
 //   node scripts/modern-web.mjs --target frontend --root .
 //

@@ -14,7 +14,7 @@
 //   node scripts/reactuse-diff.mjs --base origin/main
 //   node scripts/reactuse-diff.mjs --json
 //
-// CI: база берётся из GITHUB_BASE_REF. Локально: @{u} (upstream текущей ветки),
+// Если задан GITHUB_BASE_REF (внешний раннер): база берётся оттуда. Локально: @{u} (upstream текущей ветки),
 // иначе HEAD — то есть незакоммиченные правки.
 
 import { spawnSync } from "node:child_process";
