@@ -583,16 +583,6 @@ function runProjectProofs(root, config, STEPS, proofs, opts) {
 // Правила покрытия и сроков читает модуль `proven.coverageModule`
 // (`checkProofCoverage`/`summarize`), тот же, что использует гейт проекта.
 
-function ktmShell(command, cwd) {
-  const result = spawnSync(command, {
-    cwd,
-    encoding: "utf8",
-    shell: true,
-    maxBuffer: 32 * 1024 * 1024,
-  });
-  return { code: result.status, out: `${result.stdout || ""}${result.stderr || ""}` };
-}
-
 function ktmContainerUp(name) {
   const result = spawnSync("docker", ["ps", "--format", "{{.Names}}"], { encoding: "utf8" });
   if (result.status !== 0) return false;
@@ -607,7 +597,10 @@ function ktmAlembicHead(root, migrationsDir) {
   if (!fs.existsSync(dir)) return null;
   const revisions = new Set();
   const revises = new Set();
-  for (const name of fs.readdirSync(dir).filter((file) => file.endsWith(".py")).sort()) {
+  for (const name of fs
+    .readdirSync(dir)
+    .filter((file) => file.endsWith(".py"))
+    .sort()) {
     const text = fs.readFileSync(path.join(dir, name), "utf8");
     const revision = /^revision[^=]*=\s*["']([^"']+)["']/m.exec(text)?.[1];
     if (!revision) continue;
@@ -642,7 +635,15 @@ function ktmDbMigrated(root, spec) {
     { encoding: "utf8" },
   );
   if (result.status !== 0) {
-    return { ok: false, detail: `alembic_version не прочитан: ${String(result.stderr || "").trim().split(/\r?\n/).slice(-1)[0] || "нет вывода"}` };
+    return {
+      ok: false,
+      detail: `alembic_version не прочитан: ${
+        String(result.stderr || "")
+          .trim()
+          .split(/\r?\n/)
+          .slice(-1)[0] || "нет вывода"
+      }`,
+    };
   }
   const actual = String(result.stdout || "").trim();
   const head = ktmAlembicHead(root, spec.migrationsDir);
@@ -682,10 +683,13 @@ async function runKtmFormat(root, config, STEPS, opts) {
       process.exit(1);
     }
     if (result.uncovered.length) {
-      for (const name of result.uncovered) reportFail(`шаг \`${name}\` без доказательства в ${proofRel}`);
+      for (const name of result.uncovered)
+        reportFail(`шаг \`${name}\` без доказательства в ${proofRel}`);
       process.exit(1);
     }
-    reportOk(`${mod.summarize(result)}${result.warnings.length ? `; ${result.warnings.length} warn` : ""}`);
+    reportOk(
+      `${mod.summarize(result)}${result.warnings.length ? `; ${result.warnings.length} warn` : ""}`,
+    );
     return 0;
   }
 

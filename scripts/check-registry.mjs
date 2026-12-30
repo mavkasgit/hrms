@@ -28,7 +28,9 @@ function parseArgs(argv) {
     else if (arg === "--emit-table") flags.emitTable = true;
     else if (arg === "--write-doc") flags.writeDoc = true;
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/check-registry.mjs [--config <path>] [--json] [--emit-table] [--write-doc]");
+      console.log(
+        "usage: node scripts/check-registry.mjs [--config <path>] [--json] [--emit-table] [--write-doc]",
+      );
       process.exit(0);
     }
   }
@@ -480,7 +482,7 @@ function ktmWithoutCommentLines(text) {
     .join("\n");
 }
 
-async function checkKtmFormat(root, config, flags, STEPS) {
+async function checkKtmFormat(root, config, flags) {
   const reg = config.registry || {};
   const registryRel = reg.tools || "tools.json";
   const schemaRel = reg.schema || "tools.schema.json";
@@ -570,7 +572,8 @@ async function checkKtmFormat(root, config, flags, STEPS) {
     for (const tool of tools) {
       const where = tool.pinned_in;
       if (where === "absent") {
-        if (tool.version !== "absent") fail(`${tool.id}: pinned_in=absent, а version «${tool.version}»`);
+        if (tool.version !== "absent")
+          fail(`${tool.id}: pinned_in=absent, а version «${tool.version}»`);
         continue;
       }
       if (tool.version === "absent") fail(`${tool.id}: version=absent, а pinned_in «${where}»`);
@@ -611,11 +614,12 @@ async function checkKtmFormat(root, config, flags, STEPS) {
     );
     const rootDeps = Object.keys(rootManifest?.devDependencies || {});
     for (const dep of rootDeps) {
-      if (!npmPackages.has(dep)) fail(`${dep}: есть в ${rootManifestRel} (devDependencies), в реестре нет`);
+      if (!npmPackages.has(dep))
+        fail(`${dep}: есть в ${rootManifestRel} (devDependencies), в реестре нет`);
     }
     const frontDeps = Object.keys({
-      ...(frontManifest?.devDependencies || {}),
-      ...(frontManifest?.dependencies || {}),
+      ...frontManifest?.devDependencies,
+      ...frontManifest?.dependencies,
     });
     for (const tool of tools.filter((t) => t.npm_package)) {
       const declared = ktmNorm(tool.pinned_in) === rootManifestRel ? rootDeps : frontDeps;
@@ -691,7 +695,9 @@ async function checkKtmFormat(root, config, flags, STEPS) {
       const current = fs.readFileSync(docAbs, "utf8");
       const block = KTM_DOC_BLOCK.exec(current);
       if (!block) {
-        console.error(`check-registry: в ${docRel} нет маркеров — нечего обновлять, файл не генерировали мы`);
+        console.error(
+          `check-registry: в ${docRel} нет маркеров — нечего обновлять, файл не генерировали мы`,
+        );
         process.exit(1);
       }
       text = current.replace(KTM_DOC_BLOCK, `<!-- tools:start -->\n${body}\n<!-- tools:end -->`);
@@ -727,7 +733,9 @@ async function checkKtmFormat(root, config, flags, STEPS) {
       ),
     );
   } else {
-    console.log(`реестр: ${registry ? `${registry.tools.length} записей` : "не загружен"} — ${docRel} ${docStatus}`);
+    console.log(
+      `реестр: ${registry ? `${registry.tools.length} записей` : "не загружен"} — ${docRel} ${docStatus}`,
+    );
     for (const note of notes) console.log(`  · ${note}`);
     for (const problem of problems) console.log(`  ✗ ${problem}`);
   }
@@ -751,7 +759,7 @@ async function main() {
 
   const reg = config.registry || {};
   if ((reg.format || "runs-in") === "ktm") {
-    await checkKtmFormat(root, config, flags, STEPS);
+    await checkKtmFormat(root, config, flags);
     return;
   }
   const regRel = reg.tools || "docs/quality/tools.json";
