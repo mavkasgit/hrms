@@ -84,12 +84,19 @@ function isValidDate(value) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+function localToday() {
+  return new Date().toLocaleDateString("sv-SE");
+}
+
 function isFuture(value) {
-  return Date.parse(`${value}T00:00:00Z`) > Date.now();
+  return value > localToday();
 }
 
 function isStale(value) {
-  return Date.now() - Date.parse(`${value}T00:00:00Z`) > FRESH_DAYS * 86_400_000;
+  return (
+    Date.parse(`${localToday()}T00:00:00Z`) - Date.parse(`${value}T00:00:00Z`) >
+    FRESH_DAYS * 86_400_000
+  );
 }
 
 function tomlPins(text) {

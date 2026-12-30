@@ -109,18 +109,23 @@ function isValidDate(value) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+function localToday() {
+  return new Date().toLocaleDateString("sv-SE");
+}
+
 function isFuture(value) {
-  return Date.parse(`${value}T00:00:00Z`) > Date.now();
+  return value > localToday();
 }
 
 function isStale(value) {
-  return Date.now() - Date.parse(`${value}T00:00:00Z`) > MAX_AGE_DAYS * 86_400_000;
+  return (
+    Date.parse(`${localToday()}T00:00:00Z`) - Date.parse(`${value}T00:00:00Z`) >
+    MAX_AGE_DAYS * 86_400_000
+  );
 }
 
 function isPast(value) {
-  const now = new Date();
-  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  return Date.parse(`${value}T00:00:00Z`) < today;
+  return value < localToday();
 }
 
 function withinRepo(root, rel) {
