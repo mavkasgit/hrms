@@ -101,7 +101,7 @@ modules/       → Переносимые модули (см. ниже)
   (reason для нового долга добавляется руками). Правку общего файла делай в
   обоих репозиториях с bump версии модуля. `predev`/`prebuild` — лёгкий
   `--if-enabled`; безусловный прогон — `.githooks/pre-push` (сначала
-  `npm run gate:fast`, затем синк, если `../ktm2000` рядом; хук активируется
+  полный герметичный `npm run gate`, затем синк, если `../ktm2000` рядом; хук активируется
   `npm run setup` или `npm run hooks:install`).
 - HRMS-обвязка user-settings живёт в `features/user-settings/`, обвязка
   notifications — в `features/notifications/` (адаптеры поверх проектного axios).
@@ -363,7 +363,7 @@ PATH, где shims идут раньше системных python/node.
 mise trust
 mise install
 mise run check   # полный гейт: npm run gate (fast + vitest + pytest, изолированная БД)
-mise run gate:fast # быстрый ярус: статика офлайн, бюджет ≤ 60 с (он же pre-push)
+mise run gate:fast # быстрый ярус: статика офлайн, бюджет ≤ 60 с (он же pre-commit; pre-push — полный gate)
 mise run dev     # DB + миграции + backend + frontend
 ```
 

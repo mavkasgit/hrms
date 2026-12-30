@@ -522,9 +522,12 @@ function runProjectProofs(root, config, STEPS, proofs, opts) {
     }
     const backups = new Map();
     let outcome;
+    let applyError = null;
     try {
       applyOps(root, proof.apply, backups, label);
       outcome = runGateStep(root, config, proof.step);
+    } catch (error) {
+      applyError = error;
     } finally {
       restoreSnapshots(backups);
       if (Array.isArray(proof.restore) && proof.restore.length) {
@@ -542,7 +545,9 @@ function runProjectProofs(root, config, STEPS, proofs, opts) {
       }
     }
     const residue = porcelain(root).filter((line) => !baseline.includes(line));
-    if (residue.length) {
+    if (applyError) {
+      failures.push(`${label}: ${applyError.message}`);
+    } else if (residue.length) {
       failures.push(`${label}: дерево не вернулось в исходное состояние: ${residue.join(", ")}`);
     } else if (!stepFailed(outcome)) {
       failures.push(
