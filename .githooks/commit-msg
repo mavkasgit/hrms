@@ -8,7 +8,7 @@
 # `npm run setup` / `npm run hooks:install` (core.hooksPath = .githooks).
 set -e
 
-if [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]; then
+if [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] || [ -f "$(git rev-parse --git-dir)/REBASE_HEAD" ]; then
   exit 0
 fi
 
