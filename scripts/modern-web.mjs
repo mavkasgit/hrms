@@ -11,7 +11,7 @@
 // Использование:
 //   node scripts/modern-web.mjs                 # проверка (exit 1 при регрессе)
 //   node scripts/modern-web.mjs --update        # осознанно обновить базлайн
-//   node scripts/modern-web.mjs --json          # машинный вывод
+//   node scripts/modern-web.mjs --json          # машинный вывод для скриптов
 //   node scripts/modern-web.mjs --include-docs-and-tests
 //   node scripts/modern-web.mjs --target frontend --root .
 //
@@ -27,7 +27,13 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const BASELINE_REL = "docs/quality/modern-web-baseline.json";
 
 function parseArgs(argv) {
-  const out = { update: false, json: false, includeDocs: false, target: "frontend", root: dirname(SCRIPT_DIR) };
+  const out = {
+    update: false,
+    json: false,
+    includeDocs: false,
+    target: "frontend",
+    root: dirname(SCRIPT_DIR),
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--update") out.update = true;
@@ -56,7 +62,14 @@ function warn(msg) {
 function scan() {
   // Одна строка + shell: Node сам обернёт её в cmd /c. Массив аргументов с shell
   // даёт DeprecationWarning, а прямой spawn npx.cmd — EINVAL, поэтому строка.
-  const cmdline = ["npx", "--yes", "modern-web-guidance@latest", "legacy-scan", `"${TARGET}"`, "--json"]
+  const cmdline = [
+    "npx",
+    "--yes",
+    "modern-web-guidance@latest",
+    "legacy-scan",
+    `"${TARGET}"`,
+    "--json",
+  ]
     .concat(args.includeDocs ? ["--include-docs-and-tests"] : [])
     .join(" ");
   const r = spawnSync(cmdline, {
@@ -153,11 +166,16 @@ function main() {
     }
     const doc = saveBaseline(actual, data);
     if (args.json) console.log(JSON.stringify({ status: "updated", ...doc }, null, 2));
-    else console.log(`modern-web: базлайн записан — ${doc.total} находок в ${doc.findings.length} парах (правило, файл)`);
+    else
+      console.log(
+        `modern-web: базлайн записан — ${doc.total} находок в ${doc.findings.length} парах (правило, файл)`,
+      );
     return;
   }
 
-  const baselineMap = new Map((baseline.findings ?? []).map((f) => [`${f.rule}\t${f.file}`, f.count]));
+  const baselineMap = new Map(
+    (baseline.findings ?? []).map((f) => [`${f.rule}\t${f.file}`, f.count]),
+  );
   const regressions = [];
   for (const [key, count] of actual) {
     const was = baselineMap.get(key) ?? 0;
@@ -174,11 +192,15 @@ function main() {
     if (args.json) {
       console.log(JSON.stringify({ status: "fail", total, baselineTotal, regressions }, null, 2));
     } else {
-      console.error(`modern-web: ${regressions.length} новых находок (было ${baselineTotal}, стало ${total})`);
+      console.error(
+        `modern-web: ${regressions.length} новых находок (было ${baselineTotal}, стало ${total})`,
+      );
       for (const r of regressions) {
         console.error(`  + ${r.rule}  ${r.file}  (${r.was} → ${r.now})`);
       }
-      console.error("  исправь или, если это осознанное решение, обнови базлайн: node scripts/modern-web.mjs --update");
+      console.error(
+        "  исправь или, если это осознанное решение, обнови базлайн: node scripts/modern-web.mjs --update",
+      );
     }
     process.exit(1);
   }

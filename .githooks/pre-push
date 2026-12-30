@@ -1,7 +1,8 @@
 #!/bin/sh
-# Pre-push: быстрый гейт (npm run gate:fast, бюджет ≤ 60 с),
+# Pre-push: полный герметичный гейт (fast + gate, без e2e/data),
 # затем синк-гейт hrms ↔ sibling ktm2000 — если sibling есть рядом.
 #
+# Контракт хуков — harness/templates/gate/CONTRACT.md (ADR-023).
 # Синк-гейт безусловный (не --if-enabled): известный долг живёт в
 # scripts/sync-baseline.json (path + kind + hash) и печатается как `known`,
 # новое расхождение — отказ push. Без sibling проверка пропускается с сообщением.
@@ -9,8 +10,8 @@
 # Хук включается из `npm run setup` (или вручную: npm run hooks:install).
 set -e
 
-echo "pre-push: npm run gate:fast (бюджет ≤ 60 с)"
-npm run gate:fast
+echo "pre-push: npm run gate (герметичный полный гейт)"
+npm run gate
 
 if [ -d ../ktm2000 ]; then
   echo "pre-push: синк-гейт hrms ↔ ktm2000"

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Pre-commit: полный fast-ярус (npm run gate:fast, бюджет ≤ 60 с).
+# Контракт хуков — harness/templates/gate/CONTRACT.md (ADR-023).
+set -e
+
+echo "pre-commit: npm run gate:fast (бюджет ≤ 60 с)"
+exec npm run gate:fast

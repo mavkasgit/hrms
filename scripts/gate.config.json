@@ -1,0 +1,19 @@
+{
+  "project": "hrms",
+  "stepsModule": "scripts/gate.mjs",
+  "docs": {
+    "gates": "docs/quality/gates.md",
+    "proven": "docs/quality/proven-checks.json",
+    "proofs": "project"
+  },
+  "registry": {
+    "tools": "docs/quality/tools.json",
+    "format": "runs-in"
+  },
+  "proven": {
+    "format": "project",
+    "file": "docs/quality/proven-checks.json",
+    "gate": ["scripts/gate.mjs", "--only", "{step}", "--json"]
+  },
+  "lock": "scripts/gate-canon.json"
+}

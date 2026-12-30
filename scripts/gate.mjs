@@ -62,6 +62,12 @@ export const STEPS = [
     what: "версия в tools.json ≠ пин, инструмент без места запуска, шаг с инструментом без записи в реестре",
   },
   {
+    name: "canon-check",
+    tier: "fast",
+    command: "node scripts/check-canon.mjs",
+    what: "канонические копии гейта разошлись с scripts/gate-canon.json (sha256)",
+  },
+  {
     name: "verify-profile-settings",
     tier: "fast",
     command: "python scripts/verify-profile-settings.py verify --strict",

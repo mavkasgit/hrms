@@ -33,6 +33,7 @@
 | `docs-sync` | fast | шаг в коде без строки в этой карте и наоборот, шаг без доказательства | да | `proven-checks.json#docs-sync` |
 | `docs-lint` | fast | структурные дефекты Markdown (fences, списки, заголовки) и битые относительные ссылки | да | `proven-checks.json#docs-lint` |
 | `registry-check` | fast | версия в `tools.json` ≠ пин, инструмент без места запуска, шаг с инструментом без записи в реестре | да | `proven-checks.json#registry-check` |
+| `canon-check` | fast | канонические копии гейта разошлись с `scripts/gate-canon.json` (sha256) | да | `proven-checks.json#canon-check` |
 | `verify-profile-settings` | fast | манифест версии ядра профиля разошёлся с кодом | да | `proven-checks.json#verify-profile-settings` |
 | `reactuse-diff` | fast | новые ручные `matchMedia`/clipboard/observers вместо ReactUse | да | `proven-checks.json#reactuse-diff` |
 | `modern-web` | fast | новые legacy-паттерны веб-платформы сверх `docs/quality/modern-web-baseline.json` | да; `missing` (сканер недоступен) — только с `--strict` | `proven-checks.json#modern-web` |

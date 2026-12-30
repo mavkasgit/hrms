@@ -119,6 +119,20 @@
         }
       ],
       "reviewed": "2026-11-20"
+    },
+    {
+      "step": "canon-check",
+      "violation": "ручная правка канонической копии scripts/check-docs.mjs расходится с scripts/gate-canon.json",
+      "apply": [
+        {
+          "replace": {
+            "path": "scripts/check-docs.mjs",
+            "find": "#!/usr/bin/env node",
+            "replace": "#!/usr/bin/env node\n// proof: каноническая копия изменена вручную"
+          }
+        }
+      ],
+      "reviewed": "2026-12-30"
     }
   ],
   "exempt": [

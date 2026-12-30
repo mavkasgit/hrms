@@ -14,14 +14,19 @@
 //   node scripts/reactuse-diff.mjs --base origin/main
 //   node scripts/reactuse-diff.mjs --json
 //
-// Если задан GITHUB_BASE_REF (внешний раннер): база берётся оттуда. Локально: @{u} (upstream текущей ветки),
-// иначе HEAD — то есть незакоммиченные правки.
+// База: @{u} (upstream текущей ветки), иначе HEAD — то есть незакоммиченные
+// правки. Гейты только локальные: CI-воркфлоу для них не используются
+// (ADR-021; исключение — релизный ekranchik-modern, не гейт, ADR-022).
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const RULES = [
-  { id: "intersection-observer", re: /\bnew\s+IntersectionObserver\s*\(/, hook: "useIntersectionObserver" },
+  {
+    id: "intersection-observer",
+    re: /\bnew\s+IntersectionObserver\s*\(/,
+    hook: "useIntersectionObserver",
+  },
   { id: "resize-observer", re: /\bnew\s+ResizeObserver\s*\(/, hook: "useResizeObserver" },
   { id: "media-query", re: /\bmatchMedia\s*\(/, hook: "useMediaQuery" },
   { id: "clipboard", re: /\bnavigator\.clipboard\b/, hook: "useClipboard / useCopy" },
@@ -53,17 +58,19 @@ function parseArgs(argv) {
 /** Грубо убрать комментарии: шаг не должен ругаться на слово в JSDoc. */
 function codeOnly(line) {
   const trimmed = line.trim();
-  if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("*/")) {
+  if (
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("*") ||
+    trimmed.startsWith("/*") ||
+    trimmed.startsWith("*/")
+  ) {
     return "";
   }
-  return line
-    .replace(/\/\*.*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/, "$1");
+  return line.replace(/\/\*.*?\*\//g, "").replace(/(^|[^:])\/\/.*$/, "$1");
 }
 
 function resolveBase(explicit) {
   if (explicit) return explicit;
-  if (process.env.GITHUB_BASE_REF) return `origin/${process.env.GITHUB_BASE_REF}`;
   const up = git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
   if (up.ok && up.out) return up.out;
   // Ветка без upstream: сравниваем с точкой ветвления от main/master.
@@ -117,7 +124,13 @@ function main() {
       if (!code.trim()) continue;
       for (const rule of RULES) {
         if (rule.re.test(code)) {
-          findings.push({ file: file.file, line: added.line, rule: rule.id, hook: rule.hook, text: added.text.trim() });
+          findings.push({
+            file: file.file,
+            line: added.line,
+            rule: rule.id,
+            hook: rule.hook,
+            text: added.text.trim(),
+          });
           break;
         }
       }
@@ -141,7 +154,13 @@ function main() {
         if (!code.trim()) return;
         for (const rule of RULES) {
           if (rule.re.test(code)) {
-            findings.push({ file, line: index + 1, rule: rule.id, hook: rule.hook, text: lineText.trim() });
+            findings.push({
+              file,
+              line: index + 1,
+              rule: rule.id,
+              hook: rule.hook,
+              text: lineText.trim(),
+            });
             break;
           }
         }
@@ -150,13 +169,17 @@ function main() {
   }
 
   if (args.json) {
-    console.log(JSON.stringify({ status: findings.length ? "fail" : "ok", base, findings }, null, 2));
+    console.log(
+      JSON.stringify({ status: findings.length ? "fail" : "ok", base, findings }, null, 2),
+    );
   } else if (findings.length) {
     console.error(`reactuse-diff: ${findings.length} новых ручных примитивов (база ${base})`);
     for (const f of findings) {
       console.error(`  + ${f.file}:${f.line}  ${f.rule} → ${f.hook}`);
     }
-    console.error("  возьми хук из @siberiacancode/reactuse или пометь строку // reactuse-ok: <причина>");
+    console.error(
+      "  возьми хук из @siberiacancode/reactuse (если пакета нет — установи) или пометь строку // reactuse-ok: <причина>",
+    );
   } else {
     console.log(`reactuse-diff: ok — новых ручных примитивов нет (база ${base})`);
   }
