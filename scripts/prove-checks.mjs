@@ -30,6 +30,9 @@ function parseArgs(argv) {
     json: false,
     coverage: false,
     includeE2e: false,
+    heavy: false,
+    record: false,
+    list: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -51,6 +54,9 @@ function parseArgs(argv) {
     else if (arg === "--json") opts.json = true;
     else if (arg === "--coverage") opts.coverage = true;
     else if (arg === "--include-e2e") opts.includeE2e = true;
+    else if (arg === "--heavy") opts.heavy = true;
+    else if (arg === "--record") opts.record = true;
+    else if (arg === "--list") opts.list = true;
     else if (arg === "--help" || arg === "-h") opts.help = true;
   }
   return { configPath, opts };
@@ -570,11 +576,332 @@ function runProjectProofs(root, config, STEPS, proofs, opts) {
   reportOk(`${results.length} шагов падают на реальном нарушении`);
 }
 
+// ---------- формат ktm (ktm2000) ----------
+//
+// Журнал — карта `{ steps: { name: { proven_at, note, how } }, exempt, updated }`,
+// пробники — локальный модуль проекта (`proven.probes`), экспортирующий PROBES.
+// Правила покрытия и сроков читает модуль `proven.coverageModule`
+// (`checkProofCoverage`/`summarize`), тот же, что использует гейт проекта.
+
+function ktmShell(command, cwd) {
+  const result = spawnSync(command, {
+    cwd,
+    encoding: "utf8",
+    shell: true,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  return { code: result.status, out: `${result.stdout || ""}${result.stderr || ""}` };
+}
+
+function ktmContainerUp(name) {
+  const result = spawnSync("docker", ["ps", "--format", "{{.Names}}"], { encoding: "utf8" });
+  if (result.status !== 0) return false;
+  return String(result.stdout || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .includes(name);
+}
+
+function ktmAlembicHead(root, migrationsDir) {
+  const dir = path.join(root, migrationsDir || "backend/alembic/versions");
+  if (!fs.existsSync(dir)) return null;
+  const revisions = new Set();
+  const revises = new Set();
+  for (const name of fs.readdirSync(dir).filter((file) => file.endsWith(".py")).sort()) {
+    const text = fs.readFileSync(path.join(dir, name), "utf8");
+    const revision = /^revision[^=]*=\s*["']([^"']+)["']/m.exec(text)?.[1];
+    if (!revision) continue;
+    revisions.add(revision);
+    const down = /^down_revision[^=]*=\s*(.+)$/m.exec(text)?.[1] ?? "";
+    for (const match of down.matchAll(/["']([^"']+)["']/g)) revises.add(match[1]);
+  }
+  const heads = [...revisions].filter((revision) => !revises.has(revision));
+  return heads.length ? heads.join(",") : null;
+}
+
+function ktmDbMigrated(root, spec) {
+  const container = spec.container || "ktm2000-postgres-prod";
+  if (!ktmContainerUp(container)) return { ok: false, detail: `нет контейнера ${container}` };
+  const user = spec.user || "ktm2000_user";
+  const database = spec.database || "ktm2000_prod";
+  const result = spawnSync(
+    "docker",
+    [
+      "exec",
+      container,
+      "psql",
+      "-U",
+      user,
+      "-d",
+      database,
+      "-A",
+      "-t",
+      "-c",
+      "select version_num from alembic_version order by version_num",
+    ],
+    { encoding: "utf8" },
+  );
+  if (result.status !== 0) {
+    return { ok: false, detail: `alembic_version не прочитан: ${String(result.stderr || "").trim().split(/\r?\n/).slice(-1)[0] || "нет вывода"}` };
+  }
+  const actual = String(result.stdout || "").trim();
+  const head = ktmAlembicHead(root, spec.migrationsDir);
+  if (head && actual !== head) {
+    return { ok: false, detail: `alembic ${actual || "нет"} ≠ голова ${head}` };
+  }
+  return { ok: true, detail: actual };
+}
+
+async function runKtmFormat(root, config, STEPS, opts) {
+  const proven = config.proven || {};
+  const proofRel = proven.file || config.docs?.proven || "docs/quality/proven-checks.json";
+  const proofFile = path.join(root, proofRel);
+  const readRecord = () =>
+    fs.existsSync(proofFile)
+      ? JSON.parse(fs.readFileSync(proofFile, "utf8"))
+      : { steps: {}, exempt: {} };
+
+  const summary = (record, { strict = true } = {}) => {
+    const moduleRel = proven.coverageModule || "scripts/proof-coverage-core.mjs";
+    const moduleAbs = path.resolve(root, moduleRel);
+    if (!fs.existsSync(moduleAbs)) {
+      throw new Error(`${moduleRel} не найден (proven.coverageModule)`);
+    }
+    return import(pathToFileURL(moduleAbs).href).then((mod) => {
+      const result = mod.checkProofCoverage(record, { steps: STEPS.map((step) => step.name) });
+      return { mod, result, strict };
+    });
+  };
+
+  if (opts.coverage) {
+    const record = readRecord();
+    const { mod, result } = await summary(record);
+    for (const warn of result.warnings) console.warn(`prove-checks: ! ${warn}`);
+    if (result.problems.length) {
+      for (const problem of result.problems) reportFail(problem);
+      process.exit(1);
+    }
+    if (result.uncovered.length) {
+      for (const name of result.uncovered) reportFail(`шаг \`${name}\` без доказательства в ${proofRel}`);
+      process.exit(1);
+    }
+    reportOk(`${mod.summarize(result)}${result.warnings.length ? `; ${result.warnings.length} warn` : ""}`);
+    return 0;
+  }
+
+  const probesRel = proven.probes || "scripts/prove-probes.mjs";
+  const probesAbs = path.resolve(root, probesRel);
+  if (!fs.existsSync(probesAbs)) {
+    reportFail(`${probesRel} не найден (proven.probes)`);
+    return 2;
+  }
+  const probesModule = await import(pathToFileURL(probesAbs).href);
+  const PROBES = probesModule.PROBES;
+  if (!Array.isArray(PROBES)) {
+    reportFail(`${probesRel}: нет экспорта PROBES`);
+    return 2;
+  }
+  const record = readRecord();
+
+  if (opts.list) {
+    for (const probe of PROBES) {
+      console.log(`${probe.step.padEnd(28)} ${probe.heavy ? "heavy " : "      "}${probe.note}`);
+    }
+    for (const [name, entry] of Object.entries(record.exempt || {})) {
+      const why = typeof entry === "string" ? entry : entry.reason;
+      const term = typeof entry === "string" ? "без срока" : `до ${entry.expires}`;
+      console.log(`${name.padEnd(28)} exempt ${term} — ${why}`);
+    }
+    return 0;
+  }
+
+  if (opts.dryRun) {
+    const selected = PROBES.filter((p) =>
+      opts.only ? opts.only.includes(p.step) : opts.heavy || !p.heavy,
+    );
+    for (const probe of selected) console.log(`prove-checks: plan ${probe.step} — ${probe.note}`);
+    return 0;
+  }
+
+  const baseline = porcelain(root);
+  if (baseline.length && !process.env.PROVE_ALLOW_DIRTY) {
+    console.error(
+      `prove-checks: дерево грязно (${baseline.length} путей) — пробник правит файлы и не имеет права\n` +
+        `делать это поверх чужого WIP. Сначала закоммить или уйти в чистое дерево.\n` +
+        `Если это осознанно (свои правки): PROVE_ALLOW_DIRTY=1 npm run prove-checks.`,
+    );
+    return 2;
+  }
+
+  const gateTemplate = proven.gate || [["scripts", "gate.mjs"].join("/"), "--only={step}"];
+
+  function applyProbe(probe, state) {
+    for (const w of probe.write || []) {
+      const abs = path.join(root, w.path);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, w.content);
+      state.created.push(abs);
+    }
+    for (const a of probe.append || []) {
+      const abs = path.join(root, a.path);
+      const original = fs.readFileSync(abs, "utf8");
+      if (!state.backups.has(abs)) state.backups.set(abs, original);
+      fs.writeFileSync(abs, original + a.content);
+    }
+    for (const m of probe.mutate || []) {
+      const abs = path.join(root, m.path);
+      const original = fs.readFileSync(abs, "utf8");
+      if (!state.backups.has(abs)) state.backups.set(abs, original);
+      const next = m.from === undefined ? m.to : original.replace(m.from, m.to);
+      if (next === original)
+        throw new Error(`мутация не применилась: в ${m.path} нет куска «${m.from}»`);
+      fs.writeFileSync(abs, next);
+    }
+    for (const m of probe.mutateJson || []) {
+      const abs = path.join(root, m.path);
+      const original = fs.readFileSync(abs, "utf8");
+      if (!state.backups.has(abs)) state.backups.set(abs, original);
+      const doc = JSON.parse(original);
+      m.apply(doc);
+      fs.writeFileSync(abs, `${JSON.stringify(doc, null, 2)}\n`);
+    }
+    for (const t of probe.touch || []) {
+      const abs = path.join(root, t.path);
+      const stat = fs.statSync(abs);
+      state.touched.set(abs, { atime: stat.atime, mtime: stat.mtime });
+      fs.utimesSync(abs, t.mtime, t.mtime);
+    }
+  }
+
+  function rollbackProbe(state) {
+    for (const [abs, text] of state.backups) fs.writeFileSync(abs, text);
+    state.backups.clear();
+    for (const abs of state.created) fs.rmSync(abs, { force: true });
+    state.created.length = 0;
+    for (const [abs, times] of state.touched) fs.utimesSync(abs, times.atime, times.mtime);
+    state.touched.clear();
+  }
+
+  function runProbe(probe) {
+    if (probe.skip_if_absent && !fs.existsSync(path.join(root, probe.skip_if_absent))) {
+      return { step: probe.step, status: "skip", detail: probe.skip_reason };
+    }
+    if (probe.skip_if_no_container && !ktmContainerUp(probe.skip_if_no_container)) {
+      return { step: probe.step, status: "skip", detail: probe.skip_reason };
+    }
+    if (probe.skip_if_db_unmigrated) {
+      const db = ktmDbMigrated(root, probe.skip_if_db_unmigrated);
+      if (!db.ok) {
+        return {
+          step: probe.step,
+          status: "skip",
+          detail: `${probe.skip_reason || "прод-БД не мигрирована"}: ${db.detail}`,
+        };
+      }
+    }
+    const state = { backups: new Map(), created: [], touched: new Map() };
+    try {
+      applyProbe(probe, state);
+    } catch (error) {
+      rollbackProbe(state);
+      return { step: probe.step, status: "error", detail: error.message };
+    }
+    const extra = probe.args ? probe.args.split(/\s+/).filter(Boolean) : [];
+    const args = gateTemplate.map((arg) => String(arg).replace("{step}", probe.step));
+    const result = spawnSync(process.execPath, [...args, ...extra], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    const out = `${result.stdout || ""}${result.stderr || ""}`;
+    const code = result.status;
+    rollbackProbe(state);
+    const tailLine = out.trim().split(/\r?\n/).slice(-1)[0] || "";
+    const verdict = (() => {
+      if (code === 0)
+        return {
+          status: "red-не-доказан",
+          detail: `шаг зелёный при внесённом нарушении (${probe.note}) — проверка ничего не ловит: ${tailLine}`,
+        };
+      if (!probe.expect.test(out))
+        return {
+          status: "red-чужой",
+          detail: `шаг красный, но не по теме пробника (${probe.note}); ждали /${probe.expect}/: ${tailLine}`,
+        };
+      return {
+        status: "ok",
+        detail: `упал как надо (${probe.note}) — ${tailLine.slice(0, 160)}`,
+      };
+    })();
+    const residue = porcelain(root).filter((line) => !baseline.includes(line));
+    if (residue.length) {
+      return {
+        step: probe.step,
+        status: "следы",
+        detail: `после отката остались пути: ${residue.join(", ")} (исход пробника: ${verdict.status})`,
+      };
+    }
+    return { step: probe.step, note: probe.note, ...verdict };
+  }
+
+  const selected = PROBES.filter((probe) =>
+    opts.only ? opts.only.includes(probe.step) : opts.heavy || !probe.heavy,
+  );
+  const results = [];
+  for (const probe of selected) {
+    process.stderr.write(`▸ ${probe.step} … `);
+    const result = runProbe(probe);
+    process.stderr.write(`${result.status}\n`);
+    results.push(result);
+  }
+
+  const failed = results.filter((result) => result.status !== "ok");
+  const today = new Date().toLocaleDateString("sv-SE");
+  if (opts.record) {
+    const runCommand = opts.only
+      ? `npm run prove-checks -- --only=${opts.only.join(",")}${opts.heavy ? " --heavy" : ""} --record`
+      : `npm run prove-checks${opts.heavy ? " -- --heavy" : ""} --record (полный прогон)`;
+    for (const result of results) {
+      if (result.status !== "ok") continue;
+      record.steps[result.step] = { proven_at: today, note: result.note, how: runCommand };
+    }
+    record.updated = today;
+    fs.writeFileSync(proofFile, `${JSON.stringify(record, null, 2)}\n`);
+  }
+
+  if (opts.json) {
+    console.log(
+      JSON.stringify(
+        { proven_at: today, recorded: opts.record, results, exempt: record.exempt || {} },
+        null,
+        2,
+      ),
+    );
+  } else {
+    for (const result of results) {
+      console.log(
+        `  ${{ ok: "✓", skip: "·", error: "✗", "red-не-доказан": "✗", "red-чужой": "⚠", следы: "✗" }[result.status] || "?"} ${result.step.padEnd(26)} ${result.status} — ${result.detail}`,
+      );
+    }
+    console.log(
+      failed.length
+        ? `итог: ${failed.length} из ${results.length} пробников не доказали красный ход — см. строки выше`
+        : `итог: ${results.length} пробников прошли (красный ход каждого подтверждён)`,
+    );
+    console.log(
+      opts.record
+        ? `журнал обновлён: ${proofFile}`
+        : "журнал не тронут (read-only по умолчанию; обновить даты — npm run prove-checks -- --record)",
+    );
+  }
+  return failed.length ? 1 : 0;
+}
+
 async function main() {
   const { configPath, opts } = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
-      "usage: node scripts/prove-checks.mjs [--coverage] [--dry-run] [--json] [--only a,b] [--include-e2e] [--config <path>]",
+      "usage: node scripts/prove-checks.mjs [--coverage] [--dry-run] [--json] [--only a,b] [--include-e2e] [--heavy] [--record] [--list] [--config <path>]",
     );
     return;
   }
@@ -595,6 +922,11 @@ async function main() {
   const proofFile = path.join(root, proofRel);
   const errors = [];
   const warns = [];
+
+  if (format === "ktm") {
+    process.exitCode = await runKtmFormat(root, config, STEPS, opts);
+    return;
+  }
 
   if (format === "harness") {
     const checks = validateHarnessProofs(root, proofFile, STEPS, errors, warns);

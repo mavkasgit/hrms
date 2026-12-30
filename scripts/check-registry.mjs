@@ -4,9 +4,12 @@
 //
 // Формат реестра задаёт gate.config.json в scripts/ → registry.format:
 //   runs-in  — version = пин в pinned_in, runs_in = шаг/слот хука (harness, hrms, ekr);
-//   manifest — schema + pin/pinned_as в манифестах (lab-shift-web).
+//   manifest — schema + pin/pinned_as в манифестах (lab-shift-web);
+//   ktm      — корневой tools.json + Ajv-схема tools.schema.json и сгенерированный
+//              docs/toolchain.md между маркерами tools:start/end (ktm2000).
 
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -16,15 +19,20 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function parseArgs(argv) {
   let configPath = process.env.GATE_CONFIG || null;
+  const flags = { json: false, emitTable: false, writeDoc: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--config") configPath = argv[++i];
-    else if (argv[i].startsWith("--config=")) configPath = argv[i].slice("--config=".length);
-    else if (argv[i] === "--help" || argv[i] === "-h") {
-      console.log("usage: node scripts/check-registry.mjs [--config <path>]");
+    const arg = argv[i];
+    if (arg === "--config") configPath = argv[++i];
+    else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length);
+    else if (arg === "--json") flags.json = true;
+    else if (arg === "--emit-table") flags.emitTable = true;
+    else if (arg === "--write-doc") flags.writeDoc = true;
+    else if (arg === "--help" || arg === "-h") {
+      console.log("usage: node scripts/check-registry.mjs [--config <path>] [--json] [--emit-table] [--write-doc]");
       process.exit(0);
     }
   }
-  return { configPath };
+  return { configPath, flags };
 }
 
 function findRepoRoot(start) {
@@ -440,20 +448,312 @@ function checkRunsInFormat(root, registry, regRel, STEPS, errors, warns) {
   }
 }
 
+// ---------- формат ktm (ktm2000) ----------
+//
+// Реестр в корне (tools.json + tools.schema.json), документ docs/toolchain.md
+// генерируется между маркерами tools:start/end. Схема исполняется через Ajv
+// (пакет проекта), как и в исходном проектном скрипте.
+
+const KTM_DOC_BLOCK = /<!-- tools:start -->([\s\S]*?)<!-- tools:end -->/;
+const KTM_DOC_HEADER = `# Тулчейн: чем проверяется и где закреплено
+
+Сводка «какими инструментами и где мы проверяем» — одно место вместо разбросанных
+строк в \`AGENTS.md\` и \`docs/testing-guide.md\`.
+
+Таблица между маркерами **генерируется из \`tools.json\`**:
+
+- пересобрать — \`npm run toolchain:write\`;
+- проверить расхождение — \`npm run check:registry\` (краснеет, если документ
+  отстал от реестра либо если строку внутри маркеров поправили руками).
+
+<!-- tools:start -->
+<%= TABLE %>
+<!-- tools:end -->
+`;
+
+const ktmNorm = (p) => p.replaceAll("\\", "/");
+
+function ktmWithoutCommentLines(text) {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
+}
+
+async function checkKtmFormat(root, config, flags, STEPS) {
+  const reg = config.registry || {};
+  const registryRel = reg.tools || "tools.json";
+  const schemaRel = reg.schema || "tools.schema.json";
+  const docRel = reg.doc || "docs/toolchain.md";
+  const rootManifestRel = reg.rootManifest || "package.json";
+  const frontManifestRel = reg.frontManifest || "frontend/package.json";
+
+  const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+  const exists = (rel) => fs.existsSync(path.join(root, rel));
+  const problems = [];
+  const notes = [];
+  const fail = (msg) => problems.push(msg);
+
+  let rootManifest = null;
+  let frontManifest = null;
+  try {
+    rootManifest = JSON.parse(read(rootManifestRel));
+  } catch (error) {
+    fail(`${rootManifestRel}: не читается как JSON — ${error.message}`);
+  }
+  try {
+    frontManifest = JSON.parse(read(frontManifestRel));
+  } catch (error) {
+    fail(`${frontManifestRel}: не читается как JSON — ${error.message}`);
+  }
+
+  if (!exists(registryRel)) fail(`${registryRel} отсутствует`);
+  if (!exists(schemaRel)) fail(`${schemaRel} отсутствует`);
+
+  let registry = null;
+  if (!problems.length) {
+    for (const [rel, sink] of [
+      [registryRel, "реестр"],
+      [schemaRel, "схема"],
+    ]) {
+      try {
+        JSON.parse(read(rel));
+      } catch (error) {
+        fail(`${rel}: не читается как JSON (${sink}) — ${error.message}`);
+      }
+    }
+  }
+
+  if (!problems.length) {
+    try {
+      const requireFromProject = createRequire(path.join(root, "package.json"));
+      const mod = requireFromProject("ajv/dist/2020.js");
+      const Ajv2020 = mod.default ?? mod;
+      registry = JSON.parse(read(registryRel));
+      const ajv = new Ajv2020({ allErrors: true, strict: true });
+      const validate = ajv.compile(JSON.parse(read(schemaRel)));
+      if (!validate(registry)) {
+        for (const err of validate.errors) {
+          const at = err.instancePath || "/";
+          const extra = err.params?.additionalProperty ? ` (${err.params.additionalProperty})` : "";
+          fail(`схема: ${at} ${err.message}${extra}`);
+        }
+      }
+    } catch (error) {
+      registry = null;
+      fail(`схема не исполняется: ${error.message}`);
+    }
+  }
+
+  if (registry) {
+    const tools = registry.tools;
+
+    for (const field of ["id", "repo"]) {
+      const seen = new Map();
+      for (const tool of tools) {
+        const key = String(tool[field]).toLowerCase();
+        const prev = seen.get(key);
+        if (!prev) {
+          seen.set(key, tool);
+          continue;
+        }
+        const distinctArtifacts =
+          tool.npm_package && prev.npm_package && tool.npm_package !== prev.npm_package;
+        if (!(field === "repo" && distinctArtifacts)) {
+          fail(`${field} «${tool[field]}» дублирует запись «${prev.id}»`);
+        } else {
+          notes.push(`repo ${tool[field]} общий для ${prev.id} и ${tool.id} — разные пакеты`);
+        }
+      }
+    }
+
+    for (const tool of tools) {
+      const where = tool.pinned_in;
+      if (where === "absent") {
+        if (tool.version !== "absent") fail(`${tool.id}: pinned_in=absent, а version «${tool.version}»`);
+        continue;
+      }
+      if (tool.version === "absent") fail(`${tool.id}: version=absent, а pinned_in «${where}»`);
+      const abs = path.join(root, where);
+      if (!fs.existsSync(abs)) {
+        fail(`${tool.id}: закреплений в ${where} нет — файла/каталога не существует`);
+        continue;
+      }
+      let haystack;
+      let single = null;
+      if (fs.statSync(abs).isDirectory()) {
+        const files = fs
+          .readdirSync(abs)
+          .filter((name) => /\.(yml|yaml)$/.test(name))
+          .map((name) => ktmWithoutCommentLines(fs.readFileSync(path.join(abs, name), "utf8")));
+        if (!files.length) {
+          fail(`${tool.id}: в каталоге ${where} нет *.yml — где искать закрепление?`);
+          continue;
+        }
+        haystack = files.join("\n");
+      } else {
+        const text = ktmWithoutCommentLines(fs.readFileSync(abs, "utf8"));
+        const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
+        if (lines.length === 1) single = lines[0].trim();
+        else haystack = text;
+      }
+      if (single !== null) {
+        if (single !== tool.version) {
+          fail(`${tool.id}: ${where} = «${single}», в реестре заявлено «${tool.version}»`);
+        }
+      } else if (!haystack.includes(tool.version)) {
+        fail(`${tool.id}: «${tool.version}» не найдено в ${where}`);
+      }
+    }
+
+    const npmPackages = new Set(
+      tools.map((t) => t.npm_package).filter((p) => typeof p === "string" && p),
+    );
+    const rootDeps = Object.keys(rootManifest?.devDependencies || {});
+    for (const dep of rootDeps) {
+      if (!npmPackages.has(dep)) fail(`${dep}: есть в ${rootManifestRel} (devDependencies), в реестре нет`);
+    }
+    const frontDeps = Object.keys({
+      ...(frontManifest?.devDependencies || {}),
+      ...(frontManifest?.dependencies || {}),
+    });
+    for (const tool of tools.filter((t) => t.npm_package)) {
+      const declared = ktmNorm(tool.pinned_in) === rootManifestRel ? rootDeps : frontDeps;
+      if (!declared.includes(tool.npm_package)) {
+        fail(`${tool.id}: пакет ${tool.npm_package} не объявлен в ${tool.pinned_in}`);
+      }
+    }
+
+    notes.push(`${tools.length} записей, блокирующих ${tools.filter((t) => t.blocking).length}`);
+  }
+
+  function renderTable() {
+    const rows = registry.tools.toSorted((a, b) => a.id.localeCompare(b.id));
+    const head =
+      "| id | чем | закреплено где | версия | где исполняется | блокирует | последний обзор |\n| --- | --- | --- | --- | --- | --- | --- |";
+    const body = rows.map(
+      (t) =>
+        `| \`${t.id}\` | ${t.name} (${t.repo}) | \`${t.pinned_in}\` | \`${t.version}\` | ${t.runs_at.join(", ")} | ${t.blocking ? "да" : "нет"} | ${t.last_reviewed} |`,
+    );
+    return [head, ...body].join("\n");
+  }
+
+  let docStatus = "не проверен";
+  if (registry && !problems.length) {
+    const docAbs = path.join(root, docRel);
+    if (!fs.existsSync(docAbs)) {
+      docStatus = "не сгенерирован";
+      notes.push(`${docRel} ещё не сгенерирован (#383) — расхождение сверять не с чем`);
+    } else {
+      const block = KTM_DOC_BLOCK.exec(fs.readFileSync(docAbs, "utf8"));
+      if (!block) {
+        docStatus = "нет маркеров";
+        fail(`${docRel}: нет блока <!-- tools:start --> / <!-- tools:end -->`);
+      } else {
+        const normalizeEol = (text) => text.replace(/\r\n/g, "\n");
+        const inDoc = normalizeEol(block[1]).trim();
+        const fresh = normalizeEol(renderTable()).trim();
+        if (inDoc === fresh) {
+          docStatus = "совпадает";
+        } else if (flags.writeDoc) {
+          docStatus = "расходится — пересобираем";
+        } else {
+          docStatus = "расходится";
+          const listed = new Set([...block[1].matchAll(/\| `([a-z0-9._-]+)`/g)].map((m) => m[1]));
+          const ids = new Set(registry.tools.map((t) => t.id));
+          const gone = [...listed].filter((id) => !ids.has(id));
+          const added = [...ids].filter((id) => !listed.has(id));
+          const changed = [...listed].filter((id) => ids.has(id)).length;
+          fail(
+            `${docRel} отстал от ${registryRel}: новых ${added.length} [${added.join(", ")}], удалённых ${gone.length} [${gone.join(", ")}], сверено строк ${changed} — пересобрать документ`,
+          );
+        }
+      }
+    }
+  }
+
+  if (flags.writeDoc) {
+    if (!registry) {
+      console.error("check-registry: реестр не загружен — генерировать не из чего");
+      process.exit(1);
+    }
+    if (problems.length) {
+      console.error(
+        `check-registry: реестр красный (${problems.length}) — сначала чиним ${registryRel}, потом генерим ${docRel}:\n` +
+          problems.map((p) => `  ✗ ${p}`).join("\n"),
+      );
+      process.exit(1);
+    }
+    const docAbs = path.join(root, docRel);
+    const body = renderTable();
+    let text;
+    if (fs.existsSync(docAbs)) {
+      const current = fs.readFileSync(docAbs, "utf8");
+      const block = KTM_DOC_BLOCK.exec(current);
+      if (!block) {
+        console.error(`check-registry: в ${docRel} нет маркеров — нечего обновлять, файл не генерировали мы`);
+        process.exit(1);
+      }
+      text = current.replace(KTM_DOC_BLOCK, `<!-- tools:start -->\n${body}\n<!-- tools:end -->`);
+    } else {
+      text = KTM_DOC_HEADER.replace("<%= TABLE %>", body);
+    }
+    fs.writeFileSync(docAbs, text);
+    console.log(`${docRel}: ${registry.tools.length} записей перенесено из ${registryRel}`);
+    process.exit(0);
+  }
+
+  if (flags.emitTable) {
+    if (!registry) {
+      console.error("check-registry: реестр не загружен");
+      process.exit(1);
+    }
+    console.log(renderTable());
+    process.exit(0);
+  }
+
+  if (flags.json) {
+    console.log(
+      JSON.stringify(
+        {
+          generated_at: new Date().toISOString(),
+          registry: registry ? registry.tools.length : 0,
+          doc: docStatus,
+          problems,
+          notes,
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    console.log(`реестр: ${registry ? `${registry.tools.length} записей` : "не загружен"} — ${docRel} ${docStatus}`);
+    for (const note of notes) console.log(`  · ${note}`);
+    for (const problem of problems) console.log(`  ✗ ${problem}`);
+  }
+  process.exitCode = problems.length ? 1 : 0;
+}
+
 async function main() {
-  const { configPath } = parseArgs(process.argv.slice(2));
+  const { configPath, flags } = parseArgs(process.argv.slice(2));
   let config;
   let root;
-  let STEPS;
+  let STEPS = [];
   try {
     ({ config, root } = loadConfig(configPath));
-    STEPS = await loadSteps(config, root);
+    if ((config.registry?.format || "runs-in") !== "ktm") {
+      STEPS = await loadSteps(config, root);
+    }
   } catch (error) {
     reportFail(error.message);
     process.exit(2);
   }
 
   const reg = config.registry || {};
+  if ((reg.format || "runs-in") === "ktm") {
+    await checkKtmFormat(root, config, flags, STEPS);
+    return;
+  }
   const regRel = reg.tools || "docs/quality/tools.json";
   const registryPath = path.join(root, regRel);
   if (!fs.existsSync(registryPath)) {

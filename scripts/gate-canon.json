@@ -1,11 +1,11 @@
 {
-  "canonVersion": "1.0.0",
+  "canonVersion": "1.1.0",
   "files": {
     "scripts/check-canon.mjs": "sha256:0be20e308a49f1383c9f0c343387afd1dfc8a49447c240769201648cc9c9a1b3",
     "scripts/check-docs.mjs": "sha256:26210329dbd9a4b3201a90cb3b393ba99fa98c135e217dd0dc60a33a3c03aa6a",
-    "scripts/check-registry.mjs": "sha256:9341ad2d175feafdeab74a5e9b3656246009ce624f3bd21e9dd9b2399d468a91",
+    "scripts/check-registry.mjs": "sha256:eb4a7a76c12308f39ec04973adebca7b72d4de6586fa6fa5023f09746db99a41",
     "scripts/modern-web.mjs": "sha256:b5913d799ec7bfe3379ba51a1013f3b8ec5343090937a5c539edbef6cc7ad582",
-    "scripts/prove-checks.mjs": "sha256:0f501a732200e2399bcf4bd6422df52020c2dd1270231321ba2abafd11f3d8b7",
+    "scripts/prove-checks.mjs": "sha256:716e1085900fe5da3f03c6598e4a677475455c2790746cdba36c4de33685a1a7",
     "scripts/reactuse-diff.mjs": "sha256:f75a1f1e85b3637916a004825b7cf9dbf00e0bb30abbe19e16b763b1460ccbb8"
   }
 }
