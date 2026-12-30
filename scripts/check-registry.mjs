@@ -74,6 +74,10 @@ function isValidDate(value) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+function isFuture(value) {
+  return Date.parse(`${value}T00:00:00Z`) > Date.now();
+}
+
 function isStale(value) {
   return Date.now() - Date.parse(`${value}T00:00:00Z`) > FRESH_DAYS * 86_400_000;
 }
@@ -204,7 +208,27 @@ function isFloatingSpec(spec) {
   );
 }
 
-function checkManifestFormat(root, registry, regRel, schemaRel, STEPS, errors, _warns) {
+function checkManifestFormat(root, registry, regRel, schemaRel, STEPS, errors, warns) {
+  if (
+    registry.reviewed !== undefined &&
+    (!isValidDate(registry.reviewed) || isFuture(registry.reviewed))
+  ) {
+    errors.push(`${regRel}: reviewed должен быть реальной датой не в будущем`);
+  } else if (registry.reviewed !== undefined && isStale(registry.reviewed)) {
+    warns.push(`${regRel}: обзор старше ${FRESH_DAYS} дней (${registry.reviewed})`);
+  }
+  for (const tool of Array.isArray(registry.tools) ? registry.tools : []) {
+    if (tool?.reviewed === undefined) continue;
+    if (!isValidDate(tool.reviewed) || isFuture(tool.reviewed)) {
+      errors.push(
+        `${tool.name || "(без имени)"}: reviewed должен быть реальной датой не в будущем`,
+      );
+    } else if (isStale(tool.reviewed)) {
+      warns.push(
+        `${tool.name || "(без имени)"}: обзор старше ${FRESH_DAYS} дней (${tool.reviewed})`,
+      );
+    }
+  }
   if (schemaRel) {
     const schemaPath = path.join(root, schemaRel);
     if (!fs.existsSync(schemaPath)) {
@@ -354,8 +378,8 @@ function actualPin(root, tool) {
 
 function checkRunsInFormat(root, registry, regRel, STEPS, errors, warns) {
   const KNOWN_STEPS = new Set(STEPS.map((step) => step.name));
-  if (!isValidDate(registry.reviewed)) {
-    errors.push(`${regRel}: reviewed должен быть YYYY-MM-DD`);
+  if (!isValidDate(registry.reviewed) || isFuture(registry.reviewed)) {
+    errors.push(`${regRel}: reviewed должен быть реальной датой не в будущем`);
   } else if (isStale(registry.reviewed)) {
     warns.push(`${regRel}: обзор старше ${FRESH_DAYS} дней (${registry.reviewed})`);
   }
@@ -380,8 +404,8 @@ function checkRunsInFormat(root, registry, regRel, STEPS, errors, warns) {
     }
     if (typeof tool.blocking !== "boolean")
       errors.push(`${label}: blocking должен быть true/false`);
-    if (!isValidDate(tool.reviewed)) {
-      errors.push(`${label}: reviewed должен быть YYYY-MM-DD`);
+    if (!isValidDate(tool.reviewed) || isFuture(tool.reviewed)) {
+      errors.push(`${label}: reviewed должен быть реальной датой не в будущем`);
     } else if (isStale(tool.reviewed)) {
       warns.push(`${label}: обзор старше ${FRESH_DAYS} дней (${tool.reviewed})`);
     }

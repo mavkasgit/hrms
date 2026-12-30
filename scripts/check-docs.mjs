@@ -57,6 +57,16 @@ async function loadSteps(config, root) {
   return mod.STEPS;
 }
 
+function isValidDate(value) {
+  if (typeof value !== "string" || !DATE_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function isFuture(value) {
+  return Date.parse(`${value}T00:00:00Z`) > Date.now();
+}
+
 function isStale(value) {
   return Date.now() - Date.parse(`${value}T00:00:00Z`) > FRESH_DAYS * DAY_MS;
 }
@@ -147,8 +157,8 @@ function readProofs(file, rel, errors, warns) {
       errors.push(`${rel}: запись без step`);
       continue;
     }
-    if (!DATE_RE.test(proof.reviewed ?? "")) {
-      errors.push(`${rel}: у \`${proof.step}\` reviewed должен быть YYYY-MM-DD`);
+    if (!isValidDate(proof.reviewed) || isFuture(proof.reviewed)) {
+      errors.push(`${rel}: у \`${proof.step}\` reviewed должен быть реальной датой не в будущем`);
     } else if (isStale(proof.reviewed)) {
       warns.push(
         `\`${proof.step}\`: доказательство не пересматривали ${FRESH_DAYS}+ дней (${proof.reviewed})`,
@@ -167,12 +177,14 @@ function readProofs(file, rel, errors, warns) {
     if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
       errors.push(`${rel}: exempt \`${entry.step}\` без reason`);
     }
-    if (!DATE_RE.test(entry.reviewed ?? "")) {
-      errors.push(`${rel}: exempt \`${entry.step}\`: reviewed должен быть YYYY-MM-DD`);
+    if (!isValidDate(entry.reviewed) || isFuture(entry.reviewed)) {
+      errors.push(
+        `${rel}: exempt \`${entry.step}\`: reviewed должен быть реальной датой не в будущем`,
+      );
     } else if (isStale(entry.reviewed)) {
       warns.push(`exempt \`${entry.step}\`: обзор старше ${FRESH_DAYS} дней (${entry.reviewed})`);
     }
-    if (!DATE_RE.test(entry.expires ?? "")) {
+    if (!isValidDate(entry.expires)) {
       errors.push(`${rel}: exempt \`${entry.step}\`: expires должен быть YYYY-MM-DD`);
     } else if (isPast(entry.expires)) {
       errors.push(`${rel}: exempt \`${entry.step}\`: срок истёк ${entry.expires}`);

@@ -97,6 +97,16 @@ function reportFail(message) {
   console.error(`prove-checks: ${message}`);
 }
 
+function isValidDate(value) {
+  if (typeof value !== "string" || !DATE_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function isFuture(value) {
+  return Date.parse(`${value}T00:00:00Z`) > Date.now();
+}
+
 function isStale(value) {
   return Date.now() - Date.parse(`${value}T00:00:00Z`) > MAX_AGE_DAYS * 86_400_000;
 }
@@ -147,7 +157,7 @@ function git(root, args) {
   return spawnSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true });
 }
 
-function applyOps(root, ops, backups, label) {
+function applyOps(root, ops, backups, label, allowCheckout = false) {
   for (const op of ops ?? []) {
     const [kind, spec] = Object.entries(op)[0] ?? [];
     const rel = spec?.path;
@@ -155,6 +165,8 @@ function applyOps(root, ops, backups, label) {
     const absolute = path.join(root, rel);
     if (kind === "checkout" || kind === "stage" || kind === "unstage-remove") {
       if (kind === "checkout") {
+        if (!allowCheckout)
+          throw new Error(`${label}: checkout запрещён в apply (только в restore)`);
         const res = git(root, ["checkout", "--", rel]);
         if (res.status !== 0) throw new Error(`${label}: git checkout ${rel}: ${res.stderr}`);
       } else if (kind === "stage") {
@@ -273,8 +285,8 @@ function validateProjectProofs(root, proofFile, proofRel, STEPS, errors, warns) 
     }
     if (byStep.has(proof.step)) errors.push(`${proofRel}: шаг \`${proof.step}\` доказан дважды`);
     byStep.set(proof.step, proof);
-    if (!DATE_RE.test(proof.reviewed ?? "")) {
-      errors.push(`${label}: reviewed должен быть YYYY-MM-DD`);
+    if (!isValidDate(proof.reviewed) || isFuture(proof.reviewed)) {
+      errors.push(`${label}: reviewed должен быть реальной датой YYYY-MM-DD не в будущем`);
     } else if (isStale(proof.reviewed)) {
       warns.push(
         `${label}: доказательство не пересматривали ${MAX_AGE_DAYS}+ дней (${proof.reviewed})`,
@@ -296,10 +308,9 @@ function validateProjectProofs(root, proofFile, proofRel, STEPS, errors, warns) 
     if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
       errors.push(`exempt ${label}: без reason — исключение без причины не считается`);
     }
-    if (!DATE_RE.test(entry.reviewed ?? ""))
-      errors.push(`exempt ${label}: reviewed должен быть YYYY-MM-DD`);
-    if (!DATE_RE.test(entry.expires ?? ""))
-      errors.push(`exempt ${label}: expires должен быть YYYY-MM-DD`);
+    if (!isValidDate(entry.reviewed) || isFuture(entry.reviewed))
+      errors.push(`exempt ${label}: reviewed должен быть реальной датой не в будущем`);
+    if (!isValidDate(entry.expires)) errors.push(`exempt ${label}: expires должен быть YYYY-MM-DD`);
     else if (isPast(entry.expires)) errors.push(`exempt ${label}: срок истёк ${entry.expires}`);
   }
   for (const step of STEPS) {
@@ -325,6 +336,10 @@ function proofApplicable(root, proof, problems) {
         problems.push(`${label}: в доказательстве нет поля ${field}`);
     }
     if (typeof proof.file !== "string" || !proof.file.trim()) return;
+    if (!withinRepo(root, proof.file)) {
+      problems.push(`${label}: путь доказательства вне репозитория: ${proof.file}`);
+      return;
+    }
     const file = path.join(root, proof.file);
     if (!fs.existsSync(file)) {
       problems.push(`${label}: файл доказательства ${proof.file} не существует`);
@@ -345,6 +360,10 @@ function proofApplicable(root, proof, problems) {
   if (proof.kind === "create") {
     if (typeof proof.file !== "string" || !proof.file.trim()) {
       problems.push(`${label}: в доказательстве нет поля file`);
+      return;
+    }
+    if (!withinRepo(root, proof.file)) {
+      problems.push(`${label}: путь доказательства вне репозитория: ${proof.file}`);
       return;
     }
     if (fs.existsSync(path.join(root, proof.file))) {
@@ -371,8 +390,8 @@ function validateHarnessProofs(root, proofFile, STEPS, errors, warns) {
   const checks = Array.isArray(proven.checks) ? proven.checks : [];
   const byStep = new Map();
   const knownSteps = new Set(STEPS.map((step) => step.name));
-  if (!DATE_RE.test(proven.reviewed ?? ""))
-    errors.push("proven-checks.json: reviewed — невалидная дата (нужен YYYY-MM-DD)");
+  if (!isValidDate(proven.reviewed) || isFuture(proven.reviewed))
+    errors.push("proven-checks.json: reviewed — невалидная дата (нужен YYYY-MM-DD не в будущем)");
   for (const proof of checks) {
     if (!proof.step) {
       errors.push("proven-checks.json: запись без step");
@@ -385,8 +404,8 @@ function validateHarnessProofs(root, proofFile, STEPS, errors, warns) {
         `${proof.step}: неизвестный kind «${proof.kind}» (ожидается ${[...HARNESS_KINDS].join("|")})`,
       );
     }
-    if (!DATE_RE.test(proof.reviewed ?? "")) {
-      errors.push(`${proof.step}: reviewed — невалидная дата (нужен YYYY-MM-DD)`);
+    if (!isValidDate(proof.reviewed) || isFuture(proof.reviewed)) {
+      errors.push(`${proof.step}: reviewed — невалидная дата (нужен YYYY-MM-DD не в будущем)`);
     } else if (isStale(proof.reviewed)) {
       warns.push(
         `${proof.step}: доказательство не подтверждали ${MAX_AGE_DAYS}+ дней (${proof.reviewed})`,
@@ -429,6 +448,11 @@ function runHarnessProofs(root, config, STEPS, checks, opts) {
     }
     if (opts.dryRun) {
       console.log(`[PLAN]   ${proof.step} — ${proof.violation || proof.kind} → ожидаем fail`);
+      continue;
+    }
+    if (!withinRepo(root, proof.file)) {
+      console.log(`[ERROR]  ${proof.step} — путь доказательства вне репозитория: ${proof.file}`);
+      failed += 1;
       continue;
     }
     const absolute = path.join(root, proof.file);
@@ -511,7 +535,7 @@ function runProjectProofs(root, config, STEPS, proofs, opts) {
           return !backups.has(abs);
         });
         try {
-          applyOps(root, restoreOps, new Map(), `${label} (restore)`);
+          applyOps(root, restoreOps, new Map(), `${label} (restore)`, true);
         } catch (error) {
           failures.push(`${label}: откат не удался: ${error.message}`);
         }
